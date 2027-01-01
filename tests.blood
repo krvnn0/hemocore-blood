@@ -43,3 +43,20 @@ test "rpc json formatting and status parsing" {
         assert st.zones[3u64] == RgbColor { r: 200u8, g: 8u8, b: 21u8 }
     }
 }
+
+test "color input accepts whitespace and rejects invalid digits" {
+    assert parse_hex_rgb("  #aBcDeF ") == parse_hex_rgb("abcdef")
+    assert parse_hex_rgb("#00000g").is_none()
+    assert parse_hex_rgb("1234567").is_none()
+}
+
+test "curve clamps outside the temperature range" {
+    let curve = default_curve()
+    assert interp_curve(curve, 0.0) == 0.0
+    assert interp_curve(curve, 120.0) == 100.0
+}
+
+test "incomplete daemon responses are ignored" {
+    assert parse_status_json("   ").is_none()
+    assert parse_status_json("{").is_none()
+}

@@ -11,15 +11,27 @@ Native GPU-accelerated fan speed, thermal profile, and 4-zone keyboard RGB studi
   - **Bloodlight 4-Zone RGB**: 80-key 4-zone OMEN keyboard visualizer, **2D Saturation × Value color pad + 360° rainbow hue bar**, `#RRGGBB` hex field, *Paint All 4 Zones* mode, zone shift/mirror/sync, 6 hardware-composited effects (*Static*, *Pulse*, *Blood Wave*, *Thermal*, *Spectrum*, *Strobe*), and 8 palettes.
   - **Presets**: Built-in profiles (*Silent Vein*, *Balanced Pulse*, *Bloodlust Overdrive*) + persistent custom presets.
 
-## Build & Install
+## Build and install
 
-1. Install the [Blood toolchain](https://blood-lang.org) (`~/.blood/bin/blood`) and unpack `wgpu-native` v29 into `~/.local/wgpu-native` with the `wgpu-clang` wrapper (see `build.sh`).
-2. Build and test the native Blood binary:
-   ```bash
-   ./build.sh
-   ```
-3. Install the `hp_omen_rgb` kernel module, `hemocore-daemon` systemd service, and `/usr/local/bin/hemocore` launcher:
-   ```bash
-   sudo ./install.sh
-   ```
-4. Launch with `hemocore`.
+Use a Wayland session with Vulkan support. Install Blood 0.0.30, Clang, Make, Python 3, systemd, kmod and kernel headers matching `uname -r`. Extract wgpu-native v29 under `~/.local/wgpu-native` so it contains `include/webgpu/webgpu.h` and `lib/libwgpu_native.so`.
+
+Build as your regular user. The first command installs the bundled Clang wrapper for Blood. Skip it if you already have a working wrapper there.
+
+```bash
+install -Dm755 scripts/wgpu-clang ~/.local/wgpu-native/bin/wgpu-clang
+./build.sh
+```
+
+The build runs type checks and tests before compiling. To install the kernel module, enable the daemon and create the launcher, run the following from a checkout you plan to keep.
+
+```bash
+sudo ./install.sh
+hemocore
+```
+
+The launcher runs the binary in this checkout. After pulling updates, run `./build.sh` again. Repeat the installation when the daemon or driver changes, or after switching kernels.
+
+## Troubleshooting
+
+- **Offline dashboard** — Check `systemctl status hemocore-daemon` and `journalctl -u hemocore-daemon -b`. The daemon uses `/run/hemocore.sock` with mode `0660` and tries to assign it to the `wheel` group. Check access with `ls -l /run/hemocore.sock` and `id`.
+- **RGB unavailable** — Check `lsmod | grep hp_omen_rgb` and the kernel log with `journalctl -k -b`. Fan controls can still work without the RGB module.

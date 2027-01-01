@@ -1,6 +1,5 @@
 [Unit]
 Description=HEMOCORE fan and keyboard RGB daemon
-After=multi-user.target
 
 [Service]
 Type=simple

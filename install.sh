@@ -4,6 +4,7 @@ set -euo pipefail
 [ "$(id -u)" -eq 0 ] || exec sudo bash "$0" "$@"
 SRC="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 KVER="$(uname -r)"
+[[ -x "$SRC/hemocore-blood" ]] || { echo "Run ./build.sh as your regular user first." >&2; exit 1; }
 OWNER="${PKEXEC_UID:-${SUDO_UID:-1000}}"
 
 echo "[1/5] Building hp_omen_rgb kernel module for $KVER"
