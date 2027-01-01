@@ -1,0 +1,14 @@
+[Unit]
+Description=HEMOCORE fan and keyboard RGB daemon
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStartPre=-/usr/bin/modprobe hp_omen_rgb
+ExecStart=/usr/bin/python3 /usr/local/lib/hemocore/hemocore_daemon.py
+Restart=on-failure
+RestartSec=2
+StateDirectory=hemocore
+
+[Install]
+WantedBy=multi-user.target
