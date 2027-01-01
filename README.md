@@ -13,25 +13,28 @@ Native GPU-accelerated fan speed, thermal profile, and 4-zone keyboard RGB studi
 
 ## Build and install
 
-Use a Wayland session with Vulkan support. Install Blood 0.0.30, Clang, Make, Python 3, systemd, kmod and kernel headers matching `uname -r`. Extract wgpu-native v29 under `~/.local/wgpu-native` so it contains `include/webgpu/webgpu.h` and `lib/libwgpu_native.so`.
-
-Build as your regular user. The first command installs the bundled Clang wrapper for Blood. Skip it if you already have a working wrapper there.
+On Arch Linux with the stock kernel, install the build and runtime dependencies. Substitute the matching headers for other kernels.
 
 ```bash
-install -Dm755 scripts/wgpu-clang ~/.local/wgpu-native/bin/wgpu-clang
-./build.sh
+sudo pacman -S --needed git base-devel clang patchelf python kmod linux-headers wayland vulkan-icd-loader
 ```
 
-The build runs type checks and tests before compiling. To install the kernel module, enable the daemon and create the launcher, run the following from a checkout you plan to keep.
+Use a Wayland session with a working Vulkan driver. Install Blood 0.0.30 on your PATH or in `~/.blood/bin`. Extract wgpu-native v29 into `~/.local/wgpu-native` with both headers under `include/webgpu/` and `lib/libwgpu_native.so` under the same prefix.
 
 ```bash
-sudo ./install.sh
-hemocore
+git clone https://github.com/krvnn0/hemocore-blood.git
+cd hemocore-blood
+./install.sh
+/usr/local/bin/hemocore
 ```
 
-The launcher runs the binary in this checkout. After pulling updates, run `./build.sh` again. Repeat the installation when the daemon or driver changes, or after switching kernels.
+Run the installer as your regular user. It installs the bundled compiler wrapper if missing, runs checks and tests, builds the app and driver, then requests sudo to install the kernel module, runtime library, native executable and systemd service. Use `./install.sh --check` to validate the build without changing system files.
+
+For updates, run `git pull --ff-only` and `./install.sh` in your checkout. Rerun the installer after changing kernels. The installed application runs independently of the checkout.
 
 ## Troubleshooting
+
+- **Old version opens** — Run `type -a hemocore` to check for an older launcher in `~/.local/bin`. Use `/usr/local/bin/hemocore` directly or update the desktop shortcut.
 
 - **Offline dashboard** — Check `systemctl status hemocore-daemon` and `journalctl -u hemocore-daemon -b`. The daemon uses `/run/hemocore.sock` with mode `0660` and tries to assign it to the `wheel` group. Check access with `ls -l /run/hemocore.sock` and `id`.
 - **RGB unavailable** — Check `lsmod | grep hp_omen_rgb` and the kernel log with `journalctl -k -b`. Fan controls can still work without the RGB module.
