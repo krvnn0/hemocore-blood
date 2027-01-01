@@ -467,6 +467,7 @@ pub fn parse_status_json(raw: str) -> Option<DaemonStatus> {
 // ---------- Non-Blocking Native Unix Socket IPC ----------
 
 pub fn ipc_fire(slot: i32, payload: str) needs { HcIpc } {
+    if !linux_host() { return }
     let bytes = std.bytes.of_str(payload)
     let _ = HcIpc.fire(slot, bytes)
 }
@@ -492,6 +493,9 @@ fn read_sysfs_trimmed(path: str) -> Option<str> needs { std.sys.Fs } {
 }
 
 pub fn poll_daemon_or_fallback() -> DaemonStatus needs { HcIpc, std.sys.Fs } {
+    if !linux_host() {
+        return DaemonStatus { online: false, curve: default_curve(), zones: default_zones() }
+    }
     if ipc_cached_status() is .Some(st) {
         if st.online {
             return move st
@@ -542,10 +546,22 @@ pub fn poll_daemon_or_fallback() -> DaemonStatus needs { HcIpc, std.sys.Fs } {
     }
 }
 
-pub fn run_installer() -> bool needs { std.sys.Process } {
+pub fn linux_host() -> bool {
+    std.os.target_os() == 0u8
+}
+
+pub fn machine_label() -> str needs { std.sys.Fs } {
+    if !linux_host() { return "Local presets only" }
+    let model = read_sysfs_trimmed("/sys/class/dmi/id/product_name") ?? "Unknown laptop"
+    let board = read_sysfs_trimmed("/sys/class/dmi/id/board_name") ?? "unknown"
+    "${model} · Board ${board}"
+}
+
+pub fn restart_daemon() -> bool needs { std.sys.Process } {
+    if !linux_host() { return false }
     let cmd = std.sys.Command {
-        program: "pkexec"
-        args: ["bash", "/home/krvnn/Projects/hemocore/install.sh"]
+        program: "systemctl"
+        args: ["restart", "hemocore-daemon.service"]
         cwd: ""
         stdout: std.sys.Stream.Capture
         stderr: std.sys.Stream.Capture
@@ -555,13 +571,21 @@ pub fn run_installer() -> bool needs { std.sys.Process } {
     res.is_some()
 }
 
-fn presets_path() -> str needs { std.sys.Env } {
-    let home = std.sys.Env.var("HOME") ?? "/home/krvnn"
-    "${home}/.config/hemocore/blood_presets.json"
+pub fn config_folder(os: u8, home: str, appdata: str, xdg: str) -> str {
+    if os == 2u8 && !appdata.is_empty() { return "${appdata}/Hemocore" }
+    if os == 1u8 { return "${home}/Library/Application Support/Hemocore" }
+    if !xdg.is_empty() { return "${xdg}/hemocore" }
+    "${home}/.config/hemocore"
+}
+
+fn presets_dir() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? (std.sys.Env.var("USERPROFILE") ?? ".")
+    config_folder(std.os.target_os(), home, std.sys.Env.var("APPDATA") ?? "", std.sys.Env.var("XDG_CONFIG_HOME") ?? "")
 }
 
 pub fn load_user_presets() -> Vec<Preset> needs { std.sys.Fs, std.sys.Env } {
-    let path = presets_path()
+    let dir = presets_dir()
+    let path = "${dir}/blood_presets.json"
     let raw: Option<str> = try std.sys.Fs.read_text(path)
     if move raw is .Some(txt) {
         let parsed: Option<Vec<Preset>> = try std.json.decode<Vec<Preset>>(txt)
@@ -573,10 +597,29 @@ pub fn load_user_presets() -> Vec<Preset> needs { std.sys.Fs, std.sys.Env } {
 }
 
 pub fn save_user_presets(list: [Preset]) needs { std.sys.Fs, std.sys.Env } {
-    let home = std.sys.Env.var("HOME") ?? "/home/krvnn"
-    let dir = "${home}/.config/hemocore"
+    let dir = presets_dir()
     let _mk: Option<()> = try std.sys.Fs.make_dir_all(dir)
     let vec = list.to_vec()
     let encoded = std.json.encode<Vec<Preset>>(vec)
     let _wr: Option<()> = try std.sys.write_text("${dir}/blood_presets.json", encoded)
+}
+
+pub fn hardware_summary() -> str needs { std.sys.Fs } {
+    if !linux_host() { return "Local presets only" }
+    let profiles = read_sysfs_trimmed("/sys/firmware/acpi/platform_profile_choices") ?? "unavailable"
+    let channels = "unavailable"
+    let entries: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list("/sys/class/hwmon")
+    if move entries is .Some(list) {
+        let i = 0u64
+        while i < list.len() {
+            let dir = "/sys/class/hwmon/${list[i].name}"
+            if read_sysfs_trimmed("${dir}/name") == .Some("hp") {
+                if read_sysfs_trimmed("${dir}/pwm1_enable").is_some() && read_sysfs_trimmed("${dir}/pwm1").is_some() {
+                    channels = if read_sysfs_trimmed("${dir}/pwm2").is_some() { "2" } else { "1" }
+                }
+            }
+            i = i + 1u64
+        }
+    }
+    "HP PWM channels: ${channels} · Firmware profiles: ${profiles}"
 }

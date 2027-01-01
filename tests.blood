@@ -60,3 +60,28 @@ test "incomplete daemon responses are ignored" {
     assert parse_status_json("   ").is_none()
     assert parse_status_json("{").is_none()
 }
+
+test "native preset locations" {
+    assert config_folder(1u8, "/Users/a", "", "") == "/Users/a/Library/Application Support/Hemocore"
+    assert config_folder(0u8, "/home/a", "", "") == "/home/a/.config/hemocore"
+    assert config_folder(0u8, "/home/a", "", "/cfg") == "/cfg/hemocore"
+    assert config_folder(2u8, "", "C:/Roaming", "") == "C:/Roaming/Hemocore"
+}
+
+test "Linux host detection" {
+    provide { std.sys.Host } {
+        if std.sys.Fs.exists("/proc/sys/kernel/ostype")? {
+            assert linux_host()
+        }
+    }
+}
+
+test "telemetry without profile or PWM support" {
+    let sample = r#"{"ok":true,"temps":{"cpu":51.0},"fans":[1400,0],"pwm":[0,0],"profile":null,"pwm_enable":null}"#
+    let reading = parse_status_json(sample)
+    assert reading.is_some()
+    if move reading is .Some(st) {
+        assert st.fan1_rpm == 1400
+        assert st.online
+    }
+}

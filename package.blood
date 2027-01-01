@@ -4,6 +4,8 @@ Package {
     entry: "hemocore_blood.main"
     ffi: Ffi {
         symbols: ["hc_ipc_fire", "hc_ipc_latest_status"]
+        macos: Link { c_sources: ["offline_ipc.c"] }
+        windows: Link { c_sources: ["offline_ipc.c"] }
         linux: Link {
             c_sources: ["unix_ipc.c"]
             ld_flags: ["-pthread"]

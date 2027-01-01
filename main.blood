@@ -45,6 +45,8 @@ pub enum Msg {
 }
 
 pub struct AppState {
+    pub machine: str = ""
+    pub capabilities: str = ""
     pub tab: u64 = 0u64
     pub online: bool = false
     pub rgb_available: bool = false
@@ -129,7 +131,9 @@ fn push_history_sample(mut s: AppState, cpu: f32, gpu: f32, duty: f32) {
 
 fn init_state() -> AppState needs { HcIpc, std.sys.Fs, std.sys.Env } {
     let st = poll_daemon_or_fallback()
-    let note = if st.online {
+    let note = if !linux_host() {
+        "Edit and save local presets · no hardware connection"
+    } else if st.online {
         "Daemon live · zero-latency socket active"
     } else {
         "Daemon offline · showing read-only sysfs telemetry"
@@ -140,6 +144,8 @@ fn init_state() -> AppState needs { HcIpc, std.sys.Fs, std.sys.Env } {
     let hist = Vec.with_capacity<TelemetrySample>(64u64)
     hist.push(TelemetrySample { cpu: st.cpu_temp, gpu: st.gpu_temp, fan_pct: duty })
     AppState {
+        machine: machine_label()
+        capabilities: hardware_summary()
         online: st.online
         rgb_available: st.rgb_available
         cpu_temp: st.cpu_temp
@@ -742,13 +748,13 @@ fn handle_msg(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { H
             }
         }
         .AwakenDaemon => {
-            if run_installer() {
+            if restart_daemon() {
                 let st = poll_daemon_or_fallback()
                 s.online = st.online
                 s.rgb_available = st.rgb_available
-                s.status_note = "Kernel driver & daemon awakened"
+                s.status_note = "Daemon restart requested"
             } else {
-                s.status_note = "Installer cancelled or failed"
+                s.status_note = "Restart failed · check the installed service"
             }
         }
     }
@@ -978,7 +984,7 @@ fn draw_header(s: AppState, inner_w: f32, mut v: ui.View<Msg>) {
                 v.text("app_title", "HEMOCORE", title_st)
                 v.text(
                     "app_sub",
-                    "CPU ${cpu_i}C  ·  GPU ${gpu_s}  ·  FANS ${s.fan1_rpm}/${s.fan2_rpm} RPM  ·  MODE ${s.fan_mode}",
+                    if !linux_host() { "Preset editor · no telemetry or hardware writes" } else { "CPU ${cpu_i}C  ·  GPU ${gpu_s}  ·  FANS ${s.fan1_rpm}/${s.fan2_rpm} RPM  ·  MODE ${s.fan_mode}" },
                     sub_st
                 )
             }
@@ -987,7 +993,7 @@ fn draw_header(s: AppState, inner_w: f32, mut v: ui.View<Msg>) {
                 ui.kit.badge(
                     mut v,
                     "b_daemon",
-                    if s.online { "LIVE" } else { "OFFLINE" },
+                    if !linux_host() { "EDITOR" } else if s.online { "LIVE" } else { "OFFLINE" },
                     if s.online { .Ok } else { .Danger },
                     .Dark
                 )
@@ -1008,11 +1014,11 @@ fn draw_header(s: AppState, inner_w: f32, mut v: ui.View<Msg>) {
                     Msg.ToggleMaxBlast
                 )
                 ui.kit.switch_compact(mut v, "q_rgb", "RGB", s.rgb_on, Msg.ToggleRgb, .Dark)
-                if !s.online {
+                if linux_host() && !s.online {
                     ui.kit.button(
                         mut v,
                         "btn_awaken_top",
-                        "Awaken",
+                        "Restart",
                         ui.kit.ButtonStyle { kind: .Danger, size: .Sm },
                         .Dark,
                         Msg.AwakenDaemon
@@ -1079,25 +1085,28 @@ fn draw_vitals_tab(s: AppState, inner_w: f32, mut v: ui.View<Msg>) {
     let g3 = GaugeSpec { key: "g_f1", label: "FAN 1 (CPU)", val_text: "${f1_i} RPM", sub: "EC PWM ${hw_pct}%", ratio: s.disp_f1 / 6200.0, spin_rpm: s.disp_f1 }
     let g4 = GaugeSpec { key: "g_f2", label: "FAN 2 (GPU)", val_text: "${f2_i} RPM", sub: "Target ${s.fan2_pct}%", ratio: s.disp_f2 / 6200.0, spin_rpm: s.disp_f2 }
 
-    draw_blood_card(mut v, "c_vitals", "ARTERIAL VITALS & TURBINES", "60fps smoothed telemetry", |mut v| {
-        if inner_w >= 760.0 {
-            let cols4: [ui.GridTrack; 4] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
-            v.grid("g_grid4", ui.Box { gap: 10.0 }, cols4) { mut v =>
-                draw_gauge(mut v, g1)
-                draw_gauge(mut v, g2)
-                draw_gauge(mut v, g3)
-                draw_gauge(mut v, g4)
+    if linux_host() {
+        draw_blood_card(mut v, "c_vitals", "ARTERIAL VITALS & TURBINES", "60fps smoothed telemetry", |mut v| {
+            if inner_w >= 760.0 {
+                let cols4: [ui.GridTrack; 4] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
+                v.grid("g_grid4", ui.Box { gap: 10.0 }, cols4) { mut v =>
+                    draw_gauge(mut v, g1)
+                    draw_gauge(mut v, g2)
+                    draw_gauge(mut v, g3)
+                    draw_gauge(mut v, g4)
+                }
+            } else {
+                let cols2: [ui.GridTrack; 2] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }]
+                v.grid("g_grid2", ui.Box { gap: 10.0 }, cols2) { mut v =>
+                    draw_gauge(mut v, g1)
+                    draw_gauge(mut v, g2)
+                    draw_gauge(mut v, g3)
+                    draw_gauge(mut v, g4)
+                }
             }
-        } else {
-            let cols2: [ui.GridTrack; 2] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }]
-            v.grid("g_grid2", ui.Box { gap: 10.0 }, cols2) { mut v =>
-                draw_gauge(mut v, g1)
-                draw_gauge(mut v, g2)
-                draw_gauge(mut v, g3)
-                draw_gauge(mut v, g4)
-            }
-        }
-    })
+        })
+
+    }
 
     // Interactive Drag-on-Canvas Fan Curve Editor!
     let sel_ix = if s.active_curve_node < s.curve.len() { s.active_curve_node } else { 0u64 }
@@ -1234,7 +1243,7 @@ fn draw_vitals_tab(s: AppState, inner_w: f32, mut v: ui.View<Msg>) {
         }
     )
 
-    draw_blood_card(mut v, "c_fan_ctl", "FAN MODE, MANUAL PWM & THERMAL PROFILE", "Instant non-blocking EC control", |mut v| {
+    draw_blood_card(mut v, "c_fan_ctl", "FAN MODE, MANUAL PWM & THERMAL PROFILE", if s.online { "Linux hardware controls" } else { "Local preview" }, |mut v| {
         ui.kit.segments(
             mut v,
             "seg_fan_mode",
@@ -1284,6 +1293,7 @@ fn draw_vitals_tab(s: AppState, inner_w: f32, mut v: ui.View<Msg>) {
         }
     })
 
+    if !linux_host() { return }
     // Live Scrolling Thermal & Fan History Chart
     draw_blood_card(
         mut v,
@@ -1607,7 +1617,7 @@ fn draw_rgb_tab(s: AppState, inner_w: f32, mut v: ui.View<Msg>) {
     )
 
     let fx_sl_w = clamp_f32((card_inner - 230.0) * 0.46, 150.0, 320.0)
-    draw_blood_card(mut v, "c_rgb_fx", "ANIMATION ENGINE & PALETTES", "Hardware WMI 0x20009 compositor", |mut v| {
+    draw_blood_card(mut v, "c_rgb_fx", "ANIMATION ENGINE & PALETTES", if s.rgb_available { "4-zone keyboard" } else { "Local preview" }, |mut v| {
         v.row("rgb_top_row", ui.Box.row(18.0).with_align(.Center)) { mut v =>
             ui.kit.switch_compact(mut v, "sw_rgb_on", "Backlight", s.rgb_on, Msg.ToggleRgb, .Dark)
             ui.kit.slider(
@@ -1679,7 +1689,7 @@ fn draw_presets_tab(s: AppState, _inner_w: f32, mut v: ui.View<Msg>) {
         }
     })
 
-    draw_blood_card(mut v, "c_custom_presets", "CUSTOM SAVED PRESETS", "~/.config/hemocore/blood_presets.json", |mut v| {
+    draw_blood_card(mut v, "c_custom_presets", "CUSTOM SAVED PRESETS", "blood_presets.json", |mut v| {
         v.row("save_row", ui.Box.row(12.0).with_align(.Center)) { mut v =>
             v.field(
                 "fld_preset_name",
@@ -1720,16 +1730,18 @@ fn draw_presets_tab(s: AppState, _inner_w: f32, mut v: ui.View<Msg>) {
         }
     })
 
-    draw_blood_card(mut v, "c_sys_diag", "HARDWARE & KERNEL DIAGNOSTICS", "HP OMEN 16-xd0xxx · Board 8BCD", |mut v| {
+    if !linux_host() { return }
+    draw_blood_card(mut v, "c_sys_diag", "HARDWARE & KERNEL DIAGNOSTICS", s.machine, |mut v| {
         let d_st = if s.online { "ONLINE (background AF_UNIX pthread worker)" } else { "OFFLINE" }
         let r_st = if s.rgb_available { "LOADED (hp_omen_rgb · WMI 0x20009)" } else { "NOT LOADED" }
+        v.text("diag_caps", s.capabilities, txt_st)
         v.text("diag_1", "Socket Engine (/run/hemocore.sock): ${d_st}", txt_st)
         v.text("diag_2", "4-Zone Keyboard Driver: ${r_st}", txt_st)
         v.text("diag_3", "HP-WMI EC Registers: pwm_enable=${s.pwm_enable}  ·  pwm1=${s.hw_pwm1}/255  ·  pwm2=${s.hw_pwm2}/255", txt_st)
         v.text("diag_4", "Active Thermal Profile: ${s.profile}  ·  Fan Mode: ${s.fan_mode}", txt_st)
         v.row("diag_actions", ui.Box.row(10.0)) { mut v =>
             ui.kit.button(mut v, "btn_poll_now", "Sync Status Now", ui.kit.ButtonStyle { size: .Sm }, .Dark, Msg.Poll)
-            ui.kit.button(mut v, "btn_reinstall", "Reinstall / Awaken Kernel & Daemon (pkexec)", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.AwakenDaemon)
+            ui.kit.button(mut v, "btn_reinstall", "Restart Linux daemon", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, Msg.AwakenDaemon)
         }
     })
 }
@@ -1772,7 +1784,7 @@ fn draw_window(_id: ui.app.Main, s: AppState, mut v: ui.View<Msg>) {
 
 fn configure_shell(_s: AppState, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.window(ui.app.MAIN, "HEMOCORE · HP OMEN Fan & RGB Control (Blood)", 1040.0, 820.0)
-    sh.every("telemetry_poll", std.time.millis(650i64), Msg.Poll)
+    if linux_host() { sh.every("telemetry_poll", std.time.millis(650i64), Msg.Poll) }
     sh.every("smooth_tick", std.time.millis(28i64), Msg.SmoothTick)
 }
 
